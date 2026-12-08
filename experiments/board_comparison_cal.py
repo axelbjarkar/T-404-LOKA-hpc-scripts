@@ -23,7 +23,8 @@ log at start; without a task id every pair runs in turn. 10 rows x 3 seeds = 30 
 Orders are shared with board_comparison.py (data/board_comparison/<source>/orders/<method>.txt); if one is missing, the first task
 computes it under a file lock and the others wait for it. LOKA_FORCE=1 recomputes results, never orders (delete them to recompute).
 Settings by environment: LOKA_EXPERIMENTS="BC3,BCCALRH0?" (comma separated, wildcards), LOKA_CAL_K (20), LOKA_CAL_CHUNK (2048),
-LOKA_SMOKE=1 (2 epochs, 2 splits, 2 rounds, own directories)."""
+LOKA_SMOKE=1 (2 epochs, 2 splits, 2 rounds, own directories). Small-budget sweep: LOKA_START / LOKA_END (default 0.01 / 0.1),
+LOKA_EPOCHS (50), LOKA_OUT (results folder under data/, default board_comparison_cal), see board_comparison_cal_small.sbatch."""
 import fcntl
 import fnmatch
 import os
@@ -46,15 +47,16 @@ SOURCE         = os.environ.get("LOKA_SOURCE", "bt6x6_fens")
 SOURCE_STATES  = ROOT / "data" / "game_states" / f"{SOURCE}.txt"
 FORGETTING     = ROOT / "data" / "forgetting_counts" / f"forgetting_{SOURCE}.txt"   # optional, only for acquired_hard_share
 SMOKE          = os.environ.get("LOKA_SMOKE", "0") not in ("", "0")   # tiny run to check the pipeline; own directories
-EXPERIMENT_DIR = ROOT / ("data/board_comparison_cal_smoke" if SMOKE else "data/board_comparison_cal") / SOURCE
+OUT_NAME       = os.environ.get("LOKA_OUT", "board_comparison_cal")   # results folder name under data/, e.g. board_comparison_cal_small
+EXPERIMENT_DIR = ROOT / "data" / (f"{OUT_NAME}_smoke" if SMOKE else OUT_NAME) / SOURCE
 RESULTS_DIR    = EXPERIMENT_DIR / "results"     # <id>.csv, <id>.s<seed>.csv
 ORDERS_DIR     = ROOT / ("data/board_comparison_smoke" if SMOKE else "data/board_comparison") / SOURCE / "orders"   # shared
 
 # ---- CONFIG: experiment settings (as in board_comparison / batch_cal) ----
-START = 0.01
-END = 0.1
+START = float(os.environ.get("LOKA_START", "0.01"))   # share of E of the smallest / largest split
+END = float(os.environ.get("LOKA_END", "0.1"))
 STEPS = 10
-EPOCHS = 50
+EPOCHS = int(os.environ.get("LOKA_EPOCHS", "50"))
 BATCH_SIZE = 512
 EVAL_BS = 8192
 LR = 0.001
