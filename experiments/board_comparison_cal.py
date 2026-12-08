@@ -7,6 +7,11 @@ Residual model of board_comparison.py (parameter matched to the CNN).
                        order, the rest acquired with CAL (penultimate layer) from the whole pool in LOKA_CAL_ROUNDS rounds (default 5),
                        exactly as CALR{H|K}{01-04} in batch_cal.py; the final model is trained like BC3 / BC4
 
+CNN rows (only when named in LOKA_EXPERIMENTS, see board_comparison_cal_cnn.sbatch; the Residual collapses to a constant predictor
+for most seeds on 6x6, the CNN does not):
+  BC1 / BC2            herding / k-center prefix + CNN    (as in board_comparison.py)
+  BCCALC{H|K}02        CNN, 50 % start from the herding / k-center order, the rest acquired with CAL as above
+
 Every row runs once per seed in LOKA_SEEDS (default "42,43,44"); seed 42 writes results/<id>.csv, the others results/<id>.s<seed>.csv,
 columns ratio, mse (on all of E), train_mse (on the subset) (+ acquired_hard_share for the CAL rows: share of acquired states with
 forgetting count >= 11, NaN unless data/forgetting_counts/forgetting_<source>.txt exists). The seed sets model initialisation and
@@ -55,7 +60,6 @@ LR = 0.001
 SEEDS = [int(s) for s in os.environ.get("LOKA_SEEDS", "42,43,44").split(',') if s.strip()]
 OPTIMIZER = "Adam"   # torch.optim name
 LOSS = "MSELoss"     # torch.nn name
-MODEL = "residual"
 ROUNDS = int(os.environ.get("LOKA_CAL_ROUNDS", "5"))
 K_NEAREST = int(os.environ.get("LOKA_CAL_K", "20"))
 CAL_CHUNK = int(os.environ.get("LOKA_CAL_CHUNK", "2048"))
@@ -65,13 +69,17 @@ if SMOKE:
     EPOCHS, STEPS, ROUNDS = 2, 2, 2
 
 EXPERIMENTS = {   # id -> setup
-    'BC3': dict(method='herding',  start=1.0, acquire=None),
-    'BC4': dict(method='k_center', start=1.0, acquire=None),
+    'BC3': dict(model='residual', method='herding',  start=1.0, acquire=None),
+    'BC4': dict(model='residual', method='k_center', start=1.0, acquire=None),
+    'BC1': dict(model='cnn',      method='herding',  start=1.0, acquire=None),   # CNN rows: only when named (board_comparison_cal_cnn.sbatch)
+    'BC2': dict(model='cnn',      method='k_center', start=1.0, acquire=None),
+    'BCCALCH02': dict(model='cnn', method='herding',  start=0.50, acquire='cal'),
+    'BCCALCK02': dict(model='cnn', method='k_center', start=0.50, acquire='cal'),
 }
 STARTS = [0.35, 0.50, 0.65, 0.80]   # CAL rows 01 .. 04, as in batch_cal
 for k_code, method in (('H', 'herding'), ('K', 'k_center')):
     for i, start in enumerate(STARTS, start=1):
-        EXPERIMENTS[f'BCCALR{k_code}{i:02d}'] = dict(method=method, start=start, acquire='cal')
+        EXPERIMENTS[f'BCCALR{k_code}{i:02d}'] = dict(model='residual', method=method, start=start, acquire='cal')
 
 torch.backends.cudnn.deterministic = True
 torch.backends.cudnn.benchmark = False
@@ -80,7 +88,9 @@ device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
 
 def selected():
-    patterns = [p.strip() for p in os.environ.get('LOKA_EXPERIMENTS', '*').split(',') if p.strip()]
+    patterns = [p.strip() for p in os.environ.get('LOKA_EXPERIMENTS', '').split(',') if p.strip()]
+    if not patterns:   # default: the Residual rows (task numbering of the original 30-task array)
+        return [n for n, e in EXPERIMENTS.items() if e['model'] == 'residual']
     names = [n for n in EXPERIMENTS if any(fnmatch.fnmatchcase(n, p) for p in patterns)]
     if not names:
         raise SystemExit(f'LOKA_EXPERIMENTS={patterns} matches nothing; known: {list(EXPERIMENTS)}')
@@ -134,24 +144,24 @@ def train(model, optimizer, loss_fn, X, Y):
             optimizer.step()
 
 
-def fit(X, Y, board_size, seed):
+def fit(kind, X, Y, board_size, seed):
     """A fresh model trained like every other row."""
     torch.manual_seed(seed)
     torch.cuda.manual_seed(seed)
-    model = build_model(MODEL, X, on_code=False, board_size=board_size).to(device)
+    model = build_model(kind, X, on_code=False, board_size=board_size).to(device)
     optimizer = getattr(torch.optim, OPTIMIZER)(model.parameters(), lr=LR)
     train(model, optimizer, getattr(nn, LOSS)(), X, Y)
     return model, optimizer
 
 
-def acquire_cal(X_t, Y_t, labeled, n, board_size, seed):
+def acquire_cal(kind, X_t, Y_t, labeled, n, board_size, seed):
     """Grow `labeled` (indexes into E) to n states: ROUNDS x (fit on labeled, score the pool, add the highest scores)."""
     quota = np.diff(np.linspace(0, n - len(labeled), ROUNDS + 1).round().astype(int))
     for q in quota:
         if q == 0:
             continue
         lab = torch.as_tensor(labeled, device=device)
-        model, optimizer = fit(X_t[lab], Y_t[lab], board_size, seed)
+        model, optimizer = fit(kind, X_t[lab], Y_t[lab], board_size, seed)
         in_labeled = np.zeros(len(X_t), dtype=bool)
         in_labeled[labeled] = True
         pool = np.flatnonzero(~in_labeled)
@@ -165,7 +175,7 @@ def acquire_cal(X_t, Y_t, labeled, n, board_size, seed):
 
 
 def run_one(rep, name, seed, exp, X_flat, X_t, Y_t, board_size, counts):
-    method, start, acquire = exp['method'], exp['start'], exp['acquire']
+    kind, method, start, acquire = exp['model'], exp['method'], exp['start'], exp['acquire']
     order = load_order(method, X_flat, rep)
     splits = np.linspace(START, END, num=STEPS, endpoint=True)
     rows = []
@@ -176,17 +186,17 @@ def run_one(rep, name, seed, exp, X_flat, X_t, Y_t, board_size, counts):
         n0 = int(round(start * n))
         labeled = np.asarray(order[:n0])
         if acquire == 'cal':
-            labeled = acquire_cal(X_t, Y_t, labeled, n, board_size, seed)
+            labeled = acquire_cal(kind, X_t, Y_t, labeled, n, board_size, seed)
         assert len(labeled) == n and len(np.unique(labeled)) == n
 
         idx = torch.as_tensor(labeled, device=device)
         X_S, Y_S = X_t[idx], Y_t[idx]
-        model, optimizer = fit(X_S, Y_S, board_size, seed)
+        model, optimizer = fit(kind, X_S, Y_S, board_size, seed)
         if m == 0:
             info = rep.add_model(f'{name}.s{seed}', model, input_shape=list(X_S.shape[1:]), embedding='position_only',
                                  method=method, board_size=board_size, seed=seed, start=start, acquire=acquire or 'none')
             extra = f', start {start:.0%}, CAL {ROUNDS} rounds' if acquire else ''
-            print(f'{name} seed {seed}: {MODEL}, {info["n_params"]:,} parameters{extra}', flush=True)
+            print(f'{name} seed {seed}: {kind}, {info["n_params"]:,} parameters{extra}', flush=True)
 
         train_mse = mse(model, X_S, Y_S, EVAL_BS)   # on the states it was trained on
         e_mse = mse(model, X_t, Y_t, EVAL_BS)       # on all of E
@@ -208,7 +218,7 @@ def run_one(rep, name, seed, exp, X_flat, X_t, Y_t, board_size, counts):
     path = csv_path(name, seed)
     pd.DataFrame(rows).to_csv(path, index=False)
     print(f'wrote {path}', flush=True)
-    rep.add_output(path, input='source_states (E)', seed=seed, model=MODEL, **exp)
+    rep.add_output(path, input='source_states (E)', seed=seed, **exp)
 
 
 def main():

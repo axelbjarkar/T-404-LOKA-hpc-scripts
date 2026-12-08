@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=board_comparison_cal
-#SBATCH --partition=gpu-1xA100
+#SBATCH --partition=gpu-2xA100,gpu-1xA100       # whichever has a free GPU first
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=32G
 #SBATCH --time=2-00:00:00
