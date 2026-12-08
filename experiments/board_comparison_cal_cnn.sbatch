@@ -11,6 +11,7 @@
 # every log. Writes next to the Residual rows: data/board_comparison_cal/bt6x6_fens/results/<id>[.s<seed>].csv, uses the cached
 # board_comparison orders.
 # Submit from the hpc-scripts dir: sbatch experiments/board_comparison_cal_cnn.sbatch
+#   random-subset baseline (3 tasks): LOKA_EXPERIMENTS=BCRANDC sbatch --array=0-2 experiments/board_comparison_cal_cnn.sbatch
 #   rerun some tasks: sbatch --array=4,7 experiments/board_comparison_cal_cnn.sbatch   (finished CSVs are skipped anyway)
 set -euo pipefail
 
@@ -19,7 +20,7 @@ source config.sh
 source "$VENV_DIR/bin/activate"
 
 export TQDM_MININTERVAL=10  # progress update at most every 10 s
-export LOKA_EXPERIMENTS="BC1,BC2,BCCALCH02,BCCALCK02"
+export LOKA_EXPERIMENTS="${LOKA_EXPERIMENTS:-BC1,BC2,BCCALCH02,BCCALCK02}"   # default: the 12-task set
 export LOKA_SEEDS="42,43,44"
 
 echo "job $SLURM_JOB_ID (array $SLURM_ARRAY_JOB_ID task ${SLURM_ARRAY_TASK_ID:-none}) on $(hostname), LOKA_ROOT=$LOKA_ROOT, LOKA_EXPERIMENTS=$LOKA_EXPERIMENTS, LOKA_SEEDS=$LOKA_SEEDS, LOKA_FORCE=${LOKA_FORCE:-0}"

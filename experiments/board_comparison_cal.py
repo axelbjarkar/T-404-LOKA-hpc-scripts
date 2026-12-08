@@ -11,6 +11,7 @@ CNN rows (only when named in LOKA_EXPERIMENTS, see board_comparison_cal_cnn.sbat
 for most seeds on 6x6, the CNN does not):
   BC1 / BC2            herding / k-center prefix + CNN    (as in board_comparison.py)
   BCCALC{H|K}02        CNN, 50 % start from the herding / k-center order, the rest acquired with CAL as above
+  BCRANDC              CNN on a uniform random subset (drawn with the run's seed, nested over the splits)
 
 Every row runs once per seed in LOKA_SEEDS (default "42,43,44"); seed 42 writes results/<id>.csv, the others results/<id>.s<seed>.csv,
 columns ratio, mse (on all of E), train_mse (on the subset) (+ acquired_hard_share for the CAL rows: share of acquired states with
@@ -75,6 +76,7 @@ EXPERIMENTS = {   # id -> setup
     'BC2': dict(model='cnn',      method='k_center', start=1.0, acquire=None),
     'BCCALCH02': dict(model='cnn', method='herding',  start=0.50, acquire='cal'),
     'BCCALCK02': dict(model='cnn', method='k_center', start=0.50, acquire='cal'),
+    'BCRANDC':   dict(model='cnn', method='random',   start=1.0, acquire=None),   # uniform random subset, own draw per seed, nested over splits
 }
 STARTS = [0.35, 0.50, 0.65, 0.80]   # CAL rows 01 .. 04, as in batch_cal
 for k_code, method in (('H', 'herding'), ('K', 'k_center')):
@@ -176,7 +178,10 @@ def acquire_cal(kind, X_t, Y_t, labeled, n, board_size, seed):
 
 def run_one(rep, name, seed, exp, X_flat, X_t, Y_t, board_size, counts):
     kind, method, start, acquire = exp['model'], exp['method'], exp['start'], exp['acquire']
-    order = load_order(method, X_flat, rep)
+    if method == 'random':
+        order = np.random.default_rng(seed).permutation(len(X_flat))
+    else:
+        order = load_order(method, X_flat, rep)
     splits = np.linspace(START, END, num=STEPS, endpoint=True)
     rows = []
 
